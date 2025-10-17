@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="apple-touch-icon" href="icons-192.png" />
-  <title>Barebow Simulator + Grip Coach</title>
+  <title>Barebow Simulator + Grip Presets</title>
   <link rel="manifest" href="manifest.webmanifest">
   <script src="https://cdn.tailwindcss.com"></script>
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
@@ -25,8 +25,11 @@
     input[type="range"]::-webkit-slider-thumb{ width:28px; height:28px; border-radius:50% }
     canvas { touch-action: manipulation; }
     .smooth-scroll { -webkit-overflow-scrolling: touch; }
-    /* Grip Coach floating panel */
     .coach-panel { box-shadow: 0 10px 30px rgba(2,6,23,.25) }
+    .btn { padding:.5rem .7rem; border-radius:.75rem; border:1px solid #e5e7eb; background:#fff }
+    .btn:active { transform: translateY(1px) }
+    .btn-ghost { background:#fff; border-color:#e5e7eb }
+    .tag { font-size:.75rem; padding:.15rem .45rem; border-radius:.5rem; background:#f1f5f9; }
   </style>
 </head>
 <body class="safe-p">
@@ -37,7 +40,7 @@
     const clamp = (v,a,b)=>Math.max(a,Math.min(b,v));
     const g = 9.81;
 
-    // DPR-aware canvas
+    /* ===== Canvas DPR helper ===== */
     function fitCanvas(canvas, cssWidth, cssHeight){
       const dpr = Math.max(1, window.devicePixelRatio || 1);
       canvas.style.width = cssWidth + 'px';
@@ -49,7 +52,7 @@
       return ctx;
     }
 
-    // Physics
+    /* ===== Physics ===== */
     function computeV0({ drawWeightLbs, drawLengthIn, arrowMassG, efficiency }) {
       const Fmax = drawWeightLbs * 4.4482216153;
       const L = drawLengthIn * 0.0254;
@@ -72,48 +75,67 @@
         if (includeDrag){
           const v = Math.sqrt(vx0*vx0 + (vy0 - g*t)*(vy0 - g*t));
           const drag = 0.5*CdA*v*v;
-          y -= (drag/(mass*g))*0.02; // heuristiek
+          y -= (drag/(mass*g))*0.02; // heuristic damping
         }
-        xs[i]=x; ys[i]=y+0.15;
+        xs[i]=x; ys[i]=y+0.15; // +0.15 m bow-hand height ref
         const A0 = lateralInitVel/6, k = (2*Math.PI)/Math.max(0.1,lateralWavelength);
         lats[i] = A0*Math.sin(k*x)*Math.exp(-lateralDamping*x);
       }
       return { xs, ys, lats };
     }
 
-    // Drawing
+    /* ===== Drawing helpers (with numeric ticks & units) ===== */
+    function drawXTicks(ctx, X, m, step, xMax, yPix){
+      ctx.fillStyle="#6b7280"; ctx.font="11px ui-sans-serif";
+      for(let x=0;x<=xMax+1e-6;x+=step){
+        const px=X(x);
+        ctx.fillText(`${x}`, px-6, yPix);
+      }
+    }
+    function drawYTicks(ctx, Y, m, step, yMin, yMax, xPix, unit=""){
+      ctx.fillStyle="#6b7280"; ctx.font="11px ui-sans-serif";
+      for(let y=yMin;y<=yMax+1e-6;y+=step){
+        const py=Y(y);
+        const t = unit ? `${y} ${unit}` : `${y}`;
+        ctx.fillText(t, xPix, py+4);
+      }
+    }
+
     function drawBowForces(canvas, params, width){ 
       const ctx = fitCanvas(canvas, width, 320);
       const w=width, h=320, cx=w*0.35, cy=h*0.55;
       ctx.clearRect(0,0,w,h);
+
       // limbs
       ctx.strokeStyle="#8b5a2b"; ctx.lineWidth=10;
       ctx.beginPath(); ctx.moveTo(cx-80,cy-140); ctx.quadraticCurveTo(cx-120,cy,cx-80,cy+140);
       ctx.moveTo(cx+80,cy-140); ctx.quadraticCurveTo(cx+120,cy,cx+80,cy+140); ctx.stroke();
+
       // string baseline
       ctx.setLineDash([6,6]); ctx.strokeStyle="#888"; ctx.lineWidth=2;
       ctx.beginPath(); ctx.moveTo(cx,cy-140); ctx.lineTo(cx,cy+140); ctx.stroke(); ctx.setLineDash([]);
-      // fingers
+
+      // fingers (3-onder)
       const off = params.stringwalkCm*0.01*120, baseY = cy;
       const fY=[baseY-10, baseY+5, baseY+15];
       ctx.strokeStyle="#cd853f"; ctx.lineWidth=6;
       fY.forEach(fy=>{ ctx.beginPath(); ctx.moveTo(cx,fy+off); ctx.lineTo(cx-70,fy+off); ctx.stroke(); });
+
       // arrow
       ctx.strokeStyle="#111"; ctx.lineWidth=6;
       ctx.beginPath(); ctx.moveTo(cx,baseY); ctx.lineTo(cx+220,baseY); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(cx+220,baseY); ctx.lineTo(cx+240,baseY-6); ctx.lineTo(cx+240,baseY+6); ctx.closePath(); ctx.fillStyle="#111"; ctx.fill();
-      // resultant (finger balance → peesrichting)
+
+      // resultant (finger balance + torque)
       const fb=params.fingerBalance, sum=fb.index+fb.middle+fb.ring||1;
       const norm={index:fb.index/sum,middle:fb.middle/sum,ring:fb.ring/sum};
-      const rotDeg=(norm.ring-norm.index)*6 + params.torqueBiasDeg; // torque bias visueel meerekenen
+      const rotDeg=(norm.ring-norm.index)*6 + params.torqueBiasDeg;
       const rot=rotDeg*Math.PI/180;
       const fx=Math.cos(rot)*200, fy=Math.sin(rot)*200;
       ctx.strokeStyle="#e11d48"; ctx.lineWidth=3;
       ctx.beginPath(); ctx.moveTo(cx,baseY+off); ctx.lineTo(cx+fx,baseY+off+fy); ctx.stroke();
       ctx.fillStyle="#e11d48"; ctx.beginPath(); ctx.arc(cx+fx,baseY+off+fy,4,0,Math.PI*2); ctx.fill();
-      // markers
-      ctx.strokeStyle="#2563eb"; ctx.lineWidth=2;
-      ctx.beginPath(); ctx.moveTo(cx-20,baseY); ctx.lineTo(cx-20,baseY+off); ctx.stroke();
+
       ctx.fillStyle="#111"; ctx.font="14px ui-sans-serif";
       ctx.fillText(`Stringwalk: ${params.stringwalkCm.toFixed(1)} cm`, cx-60, baseY+off+16);
       ctx.fillStyle="#e11d48"; ctx.fillText(`Peesrichting: ${rotDeg.toFixed(1)}°`, cx+40, baseY+off-8);
@@ -123,21 +145,29 @@
       const ctx = fitCanvas(canvas, width, height);
       const w=width, h=height;
       ctx.clearRect(0,0,w,h);
-      const m={l:50,r:20,t:20,b:36};
+      const m={l:54,r:20,t:20,b:42};
       const plotW=w-m.l-m.r, plotH=h-m.t-m.b;
       const xMax=distance, yMin=-0.2, yMax=1.2;
       const X=x=>m.l+(x/xMax)*plotW, Y=y=>m.t+(1-(y-yMin)/(yMax-yMin))*plotH;
+
       // grid
       ctx.strokeStyle="#e5e7eb"; ctx.lineWidth=1;
       for(let gx=0; gx<=xMax; gx+=2){ const x=X(gx); ctx.beginPath(); ctx.moveTo(x,m.t); ctx.lineTo(x,m.t+plotH); ctx.stroke(); }
       for(let gy=yMin; gy<=yMax; gy+=0.2){ const y=Y(gy); ctx.beginPath(); ctx.moveTo(m.l,y); ctx.lineTo(m.l+plotW,y); ctx.stroke(); }
+
       // axes
       ctx.strokeStyle="#111"; ctx.lineWidth=1.5;
       ctx.beginPath(); ctx.moveTo(m.l,m.t); ctx.lineTo(m.l,m.t+plotH); ctx.lineTo(m.l+plotW,m.t+plotH); ctx.stroke();
-      // labels
+
+      // numeric ticks + units
+      drawXTicks(ctx, X, m, 2, xMax, h-10);         // meters
+      drawYTicks(ctx, Y, m, 0.2, yMin, yMax, 4, "m");
+
+      // axis labels
       ctx.fillStyle="#111"; ctx.font="12px ui-sans-serif";
-      ctx.fillText("Afstand (m)", m.l+plotW/2-30, h-6);
-      ctx.save(); ctx.translate(14, m.t+plotH/2+20); ctx.rotate(-Math.PI/2); ctx.fillText("Hoogte (m)", 0,0); ctx.restore();
+      ctx.fillText("Afstand (m)", m.l+plotW/2-30, h-26);
+      ctx.save(); ctx.translate(16, m.t+plotH/2+20); ctx.rotate(-Math.PI/2); ctx.fillText("Hoogte (m)", 0,0); ctx.restore();
+
       // data
       const {xs,ys,lats}=traj;
       ctx.strokeStyle="#111"; ctx.lineWidth=2;
@@ -148,22 +178,37 @@
       ctx.fillStyle="#ef4444"; ctx.beginPath(); ctx.arc(X(endX),Y(endY),4,0,Math.PI*2); ctx.fill();
     }
 
-    function drawTopDown(canvas, traj, distance, width, height=220){
+    function drawTopDown(canvas, traj, distance, width, height=240){
       const ctx = fitCanvas(canvas, width, height);
       const w=width, h=height;
       ctx.clearRect(0,0,w,h);
-      const m={l:50,r:20,t:20,b:36};
+      const m={l:70,r:20,t:20,b:42};
       const plotW=w-m.l-m.r, plotH=h-m.t-m.b;
       const xMax=distance, yMaxAbsCm=10;
       const X=x=>m.l+(x/xMax)*plotW, Y=cm=>m.t+(1-((cm+yMaxAbsCm)/(2*yMaxAbsCm)))*plotH;
+
+      // grid
       ctx.strokeStyle="#e5e7eb"; ctx.lineWidth=1;
       for(let gx=0;gx<=xMax;gx+=2){ const x=X(gx); ctx.beginPath(); ctx.moveTo(x,m.t); ctx.lineTo(x,m.t+plotH); ctx.stroke(); }
       for(let gy=-yMaxAbsCm;gy<=yMaxAbsCm;gy+=2){ const y=Y(gy); ctx.beginPath(); ctx.moveTo(m.l,y); ctx.lineTo(m.l+plotW,y); ctx.stroke(); }
+
+      // axes
       ctx.strokeStyle="#111"; ctx.lineWidth=1.5;
       ctx.beginPath(); ctx.moveTo(m.l,m.t); ctx.lineTo(m.l,m.t+plotH); ctx.lineTo(m.l+plotW,m.t+plotH); ctx.stroke();
+
+      // numeric ticks + units
+      drawXTicks(ctx, X, m, 2, xMax, h-10);            // meters
+      // y ticks in cm
+      ctx.fillStyle="#6b7280"; ctx.font="11px ui-sans-serif";
+      for(let gy=-yMaxAbsCm; gy<=yMaxAbsCm; gy+=2){
+        const y=Y(gy); ctx.fillText(`${gy} cm`, 6, y+4);
+      }
+
+      // axis labels
       ctx.fillStyle="#111"; ctx.font="12px ui-sans-serif";
-      ctx.fillText("Afstand (m)", m.l+plotW/2-30, h-6);
-      ctx.save(); ctx.translate(14, m.t+plotH/2+20); ctx.rotate(-Math.PI/2); ctx.fillText("Links (−) / Rechts (+) cm",0,0); ctx.restore();
+      ctx.fillText("Afstand (m)", m.l+plotW/2-30, h-26);
+      ctx.save(); ctx.translate(18, m.t+plotH/2+20); ctx.rotate(-Math.PI/2); ctx.fillText("Links (−) / Rechts (+) (cm)",0,0); ctx.restore();
+
       const {xs,lats}=traj;
       ctx.strokeStyle="#ef4444"; ctx.lineWidth=2;
       ctx.beginPath(); ctx.moveTo(X(xs[0]), Y(lats[0]*100)); for(let i=1;i<xs.length;i++) ctx.lineTo(X(xs[i]), Y(lats[i]*100)); ctx.stroke();
@@ -192,7 +237,7 @@
         const angleDeg = phys.angleDeg + dAng;
         const v0 = phys.v0 * (1 + randn()*(noise.speedPct/100));
         const stringwalk = base.stringwalkCm + randn()*(noise.stringwalkMm/10);
-        const imb = base.imbalance + randn()*noise.fingerImbalance + base.torqueBias; // torque-bias toegevoegd
+        const imb = base.imbalance + randn()*noise.fingerImbalance + base.torqueBias;
         const lateralInitVel = imb*1.0 + (stringwalk/2.5)*0.2;
         const traj = simulateTrajectory({ v0, angleDeg, distance:base.distance, lateralInitVel,
           lateralDamping:base.lateralDamping, lateralWavelength:base.lateralWavelength,
@@ -204,95 +249,9 @@
       return arr;
     }
 
-    function drawGroupTarget(canvas, impacts, faceCm, width, size=340){
-      const ctx = fitCanvas(canvas, size, size);
-      const w=size,h=size;
-      ctx.clearRect(0,0,w,h);
-      const R=Math.min(w,h)*0.42, cx=w*0.5, cy=h*0.5, step=R/10;
-      const colors=["#ffd700","#ffd700","#ff0000","#ff0000","#1f9cff","#1f9cff","#000000","#000000","#ffffff","#ffffff"];
-      for(let i=10;i>=1;i--){ ctx.beginPath(); ctx.fillStyle=colors[10-i]; ctx.arc(cx,cy,step*i,0,Math.PI*2); ctx.fill(); }
-      const scale = R/(faceCm/2);
-      ctx.fillStyle="#111";
-      impacts.forEach(p=>{ const x=cx+p.x*scale, y=cy-p.y*scale; ctx.beginPath(); ctx.arc(x,y,4,0,Math.PI*2); ctx.fill(); });
-
-      if(!impacts.length) return;
-      const xs=impacts.map(p=>p.x), ys=impacts.map(p=>p.y);
-      const mx=xs.reduce((a,b)=>a+b,0)/xs.length, my=ys.reduce((a,b)=>a+b,0)/ys.length;
-      const rs_mm = impacts.map(p=>Math.hypot(p.x-mx,p.y-my)*10).sort((a,b)=>a-b);
-      const p50 = rs_mm[Math.floor(0.5*(rs_mm.length-1))]||0, p95=rs_mm[Math.floor(0.95*(rs_mm.length-1))]||0;
-      let es=0; for(let i=0;i<impacts.length;i++) for(let j=i+1;j<impacts.length;j++) es=Math.max(es,Math.hypot(impacts[i].x-impacts[j].x, impacts[i].y-impacts[j].y)*10);
-      const ringW=(faceCm/2)/10;
-      const scores=impacts.map(p=>Math.max(0, 10 - Math.floor(Math.hypot(p.x,p.y)/ringW)));
-      const avg=(scores.reduce((a,b)=>a+b,0)/scores.length).toFixed(2);
-      const tot=scores.reduce((a,b)=>a+b,0);
-
-      ctx.fillStyle="#111"; ctx.font="12px ui-sans-serif";
-      ctx.fillText(`Gem. score: ${avg} | Totaal: ${tot}`, 10, h-42);
-      ctx.fillText(`CEP50: ${p50.toFixed(1)} mm • CEP95: ${p95.toFixed(1)} mm`, 10, h-28);
-      ctx.fillText(`Extreme spread: ${es.toFixed(1)} mm`, 10, h-14);
-    }
-
-    function drawSight(canvas, {distance, angleDeg, eyeOffsetCm, faceCm, trajEndY_m}, width, height=220){
-      const ctx = fitCanvas(canvas, width, height);
-      const w=width, h=height; ctx.clearRect(0,0,w,h);
-      const m={l:24,r:24,t:16,b:36}, plotW=w-m.l-m.r, plotH=h-m.t-m.b;
-      const D=distance;
-      const geo = -eyeOffsetCm + Math.tan(angleDeg*Math.PI/180)*D*100; // cm
-      const bal = (trajEndY_m - 0.15)*100 - eyeOffsetCm; // cm
-      const maxGap = Math.max(10, Math.ceil((Math.max(Math.abs(geo),Math.abs(bal))+4)/5)*5);
-      const X=x=>m.l+(x/D)*plotW, Y=cm=>m.t+(1-((cm+maxGap)/(2*maxGap)))*plotH;
-
-      ctx.strokeStyle="#e5e7eb"; ctx.lineWidth=1;
-      for(let gx=0; gx<=D; gx+=Math.max(1,Math.round(D/6))){ const x=X(gx); ctx.beginPath(); ctx.moveTo(x,m.t); ctx.lineTo(x,m.t+plotH); ctx.stroke(); }
-      for(let gy=-maxGap; gy<=maxGap; gy+=2){ const y=Y(gy); ctx.beginPath(); ctx.moveTo(m.l,y); ctx.lineTo(m.l+plotW,y); ctx.stroke(); }
-
-      ctx.strokeStyle="#111"; ctx.lineWidth=1.5;
-      ctx.beginPath(); ctx.moveTo(m.l, Y(0)); ctx.lineTo(m.l+plotW, Y(0)); ctx.stroke();
-
-      const facePx = (faceCm/2)*(plotH/(2*maxGap)), cx=X(D), cy=Y(0);
-      ctx.setLineDash([6,4]); ctx.strokeStyle="#6b7280";
-      ctx.beginPath(); ctx.arc(cx,cy,facePx,0,Math.PI*2); ctx.stroke(); ctx.setLineDash([]);
-
-      ctx.fillStyle="#ef4444"; ctx.strokeStyle="#ef4444"; ctx.lineWidth=2;
-      ctx.beginPath(); ctx.arc(cx, Y(geo), 4, 0, Math.PI*2); ctx.fill();
-      ctx.beginPath(); ctx.moveTo(X(0), Y(-eyeOffsetCm)); ctx.lineTo(cx, Y(geo)); ctx.stroke();
-
-      ctx.fillStyle="#2563eb"; ctx.strokeStyle="#2563eb";
-      ctx.beginPath(); ctx.arc(cx, Y(bal), 4, 0, Math.PI*2); ctx.fill();
-      ctx.setLineDash([5,4]); ctx.beginPath(); ctx.moveTo(X(0), Y(-eyeOffsetCm)); ctx.lineTo(cx, Y(bal)); ctx.stroke(); ctx.setLineDash([]);
-
-      ctx.fillStyle="#111"; ctx.font="12px ui-sans-serif";
-      ctx.fillText(`Optisch (rood): ${geo.toFixed(1)} cm`, m.l+6, m.t+16);
-      ctx.fillText(`Ballistisch (blauw): ${bal.toFixed(1)} cm`, m.l+6, m.t+32);
-    }
-
-    // --- Grip Coach helpers ---
-    function useBeep(){
-      const ctxRef = useRef(null);
-      function ensureCtx(){
-        if (!ctxRef.current) ctxRef.current = new (window.AudioContext || window.webkitAudioContext)();
-        return ctxRef.current;
-      }
-      function beep(freq=880, duration=0.09){
-        try{
-          const ctx = ensureCtx();
-          const o = ctx.createOscillator();
-          const g = ctx.createGain();
-          o.type='sine'; o.frequency.value=freq;
-          g.gain.value=0.001; // start stil
-          o.connect(g); g.connect(ctx.destination);
-          o.start();
-          const now = ctx.currentTime;
-          g.gain.exponentialRampToValueAtTime(0.15, now+0.01);
-          g.gain.exponentialRampToValueAtTime(0.0001, now+duration);
-          o.stop(now+duration+0.02);
-        }catch{}
-      }
-      return beep;
-    }
-
+    /* ===== App ===== */
     function App(){
-      // ===== simulatie parameters =====
+      // Params
       const [drawWeightLbs, setDrawWeightLbs] = useState(33);
       const [drawLengthIn, setDrawLengthIn] = useState(30);
       const [arrowMassG, setArrowMassG] = useState(20);
@@ -320,85 +279,42 @@
       const [suggestedCrawl, setSuggestedCrawl] = useState(0);
       const [eyeOffsetCm, setEyeOffsetCm] = useState(8);
 
-      // ===== Grip Coach overlay =====
+      // Grip Coach/Trainer (incl. presets)
       const [coachOpen, setCoachOpen] = useState(true);
-      const [cueThumbSoft, setCueThumbSoft] = useState(true);
-      const [cuePinkyLoose, setCuePinkyLoose] = useState(true);
-      const [cueKnucklesDiag, setCueKnucklesDiag] = useState(true);
-      const [cueWristLow, setCueWristLow] = useState(true);
-      const [cueShoulderDown, setCueShoulderDown] = useState(true);
+      const [knuckleDeg, setKnuckleDeg] = useState(40);
+      const [wristLevel, setWristLevel] = useState(0.2);
+      const [thumbPressure, setThumbPressure] = useState(0.6);
+      const [torqueSlider, setTorqueSlider] = useState(0);
 
-      // torque-meter: -1 .. +1  (negatief = links, positief = rechts)
-      const [torqueBias, setTorqueBias] = useState(0); // dimensieloos → gaat de simulatie in
-      // optioneel: extra vizuele peesrotatie (alleen voor plaatje)
-      const torqueBiasDeg = torqueBias * 3.0; // max ~±3°
+      // Finger balance
+      const fbSum = indexPct+middlePct+ringPct || 1;
+      const imbalanceCore = (ringPct/fbSum) - (indexPct/fbSum);
 
-      // Drill timer
-      const [settleSec, setSettleSec] = useState(2.5);
-      const [expandSec, setExpandSec] = useState(1.0);
-      const [holdSec, setHoldSec] = useState(0.0);
-      const [drillOn, setDrillOn] = useState(false);
-      const [phase, setPhase] = useState('idle'); // idle|settle|expand|release
-      const [phaseProgress, setPhaseProgress] = useState(0); // 0..1
-      const beep = useBeep();
-      const stepTimerRef = useRef(null);
-      const phaseRef = useRef('idle');
+      // Trainer torque heuristic
+      const torqueFromThumb = (thumbPressure - 0.5) * 0.5;
+      const torqueFromWrist = (wristLevel - 0.3) * 0.35;
+      const torqueFromKnuckle = ((knuckleDeg - 40)/10) * 0.25;
+      const torqueTrainer = torqueFromThumb + torqueFromWrist + torqueFromKnuckle;
+      const torqueBias = clamp(torqueSlider + torqueTrainer, -1, 1);
+      const torqueBiasDeg = torqueBias * 3.0;
 
-      // fysica afgeleiden
-      const ratedLbs=28, bowLengthIn=70;
+      // Physics
       const { v0, Ep } = useMemo(
         ()=>computeV0({ drawWeightLbs, drawLengthIn, arrowMassG, efficiency }),
         [drawWeightLbs, drawLengthIn, arrowMassG, efficiency]
       );
-      const sum = indexPct+middlePct+ringPct || 1;
-      const imbalanceCore = (ringPct/sum) - (indexPct/sum);
-      // torqueBias werkt als *extra* disbalans (controleerbaar met slider)
-      const imbalance = imbalanceCore + torqueBias;
-
-      const lateralInitVel = imbalance*1.0 + (stringwalkCm/2.5)*0.2;
+      const lateralInitVel = (imbalanceCore + torqueBias)*1.0 + (stringwalkCm/2.5)*0.2;
 
       const traj = useMemo(
-        ()=>simulateTrajectory({ v0, angleDeg, distance, lateralInitVel, lateralDamping, lateralWavelength, includeDrag, CdA, mass: arrowMassG/1000 }),
+        ()=>simulateTrajectory({
+          v0, angleDeg, distance,
+          lateralInitVel, lateralDamping, lateralWavelength,
+          includeDrag, CdA, mass: arrowMassG/1000
+        }),
         [v0, angleDeg, distance, lateralInitVel, lateralDamping, lateralWavelength, includeDrag, CdA, arrowMassG]
       );
 
-      // canvas refs
-      const forcesRef = useRef(null);
-      const trajRef = useRef(null);
-      const topdownRef = useRef(null);
-      const targetRef = useRef(null);
-      const sightRef = useRef(null);
-      const groupRef = useRef(null);
-
-      // redraw helper
-      function renderAll(){
-        const container = document.querySelector('#graphics') || document.body;
-        const fullW = container.clientWidth || window.innerWidth;
-        const colW = Math.min(900, fullW - 32);
-        if (forcesRef.current) drawBowForces(forcesRef.current, { stringwalkCm, fingerBalance:{index:indexPct,middle:middlePct,ring:ringPct}, torqueBiasDeg }, colW);
-        if (trajRef.current) drawTrajectory(trajRef.current, traj, distance, colW, 300);
-        if (topdownRef.current) drawTopDown(topdownRef.current, traj, distance, colW, 220);
-        if (targetRef.current) drawTarget(targetRef.current, traj, targetFaceCm, colW, Math.min(340, colW));
-        if (sightRef.current) drawSight(sightRef.current, {
-          distance, angleDeg, eyeOffsetCm, faceCm: targetFaceCm, trajEndY_m: traj.ys[traj.ys.length-1]
-        }, colW, 220);
-        if (groupRef.current){
-          const base={ stringwalkCm, distance, lateralDamping, lateralWavelength, includeDrag, CdA, mass: arrowMassG/1000, imbalance, torqueBias };
-          const phys={ v0, angleDeg };
-          const noise={ angleDeg:noiseAngleDeg, speedPct:noiseSpeedPct, stringwalkMm:noiseStringwalkMm, fingerImbalance:noiseFingerImb };
-          const impacts = simulateGroup(base, phys, shots, noise);
-          drawGroupTarget(groupRef.current, impacts, targetFaceCm, colW, Math.min(340, colW));
-        }
-      }
-      useEffect(()=>{
-        const ro = new ResizeObserver(()=>renderAll());
-        ro.observe(document.body);
-        window.addEventListener('orientationchange', renderAll);
-        return ()=>{ ro.disconnect(); window.removeEventListener('orientationchange', renderAll); };
-      }, []);
-      useEffect(renderAll, [stringwalkCm,indexPct,middlePct,ringPct,traj,distance,targetFaceCm,angleDeg,eyeOffsetCm,shots,noiseAngleDeg,noiseSpeedPct,noiseStringwalkMm,noiseFingerImb,torqueBias]);
-
-      // Aim assistant
+      // Angle zeroing + endpoint (for sanity UI)
       useEffect(()=>{
         let lo=-2, hi=20;
         for(let i=0;i<24;i++){
@@ -407,53 +323,36 @@
           const y=t.ys[t.ys.length-1];
           if (y>0) hi=mid; else lo=mid;
         }
-        const zero=(lo+hi)/2;
-        setAngleZero(zero);
-        setSuggestedCrawl((zero - angleDeg)/crawlToDeg);
+        setAngleZero((lo+hi)/2);
+        setSuggestedCrawl(((lo+hi)/2 - angleDeg)/crawlToDeg);
       }, [v0,distance,lateralDamping,lateralWavelength,includeDrag,CdA,arrowMassG,angleDeg,crawlToDeg]);
 
-      // Drill timer logic
+      // Refs + rendering
+      const forcesRef = useRef(null);
+      const trajRef = useRef(null);
+      const topdownRef = useRef(null);
+      const targetRef = useRef(null);
+
+      function renderAll(){
+        const container = document.querySelector('#graphics') || document.body;
+        const fullW = container.clientWidth || window.innerWidth;
+        const colW = Math.min(900, fullW - 32);
+        if (forcesRef.current) drawBowForces(forcesRef.current, {
+          stringwalkCm, fingerBalance:{index:indexPct,middle:middlePct,ring:ringPct}, torqueBiasDeg
+        }, colW);
+        if (trajRef.current) drawTrajectory(trajRef.current, traj, distance, colW, 300);
+        if (topdownRef.current) drawTopDown(topdownRef.current, traj, distance, colW, 240);
+        if (targetRef.current) drawTarget(targetRef.current, traj, targetFaceCm, colW, Math.min(340, colW));
+      }
       useEffect(()=>{
-        if (!drillOn){
-          clearInterval(stepTimerRef.current);
-          setPhase('idle'); setPhaseProgress(0);
-          phaseRef.current='idle';
-          return;
-        }
-        const seq = [
-          { key:'settle', sec: Math.max(0.5, settleSec), tone:660 },
-          { key:'expand', sec: Math.max(0.3, expandSec), tone:880 },
-          ...(holdSec>0 ? [{ key:'release', sec: holdSec, tone:990 }] : [{ key:'release', sec: 0.2, tone:990 }])
-        ];
-        let i=0, t0=performance.now();
-        setPhase(seq[0].key); phaseRef.current=seq[0].key; setPhaseProgress(0); beep(550,0.07);
-        if (navigator.vibrate) navigator.vibrate(10);
+        const ro = new ResizeObserver(()=>renderAll());
+        ro.observe(document.body);
+        window.addEventListener('orientationchange', renderAll);
+        return ()=>{ ro.disconnect(); window.removeEventListener('orientationchange', renderAll); };
+      }, []);
+      useEffect(renderAll, [stringwalkCm,indexPct,middlePct,ringPct,traj,distance,targetFaceCm,angleDeg,torqueSlider,knuckleDeg,wristLevel,thumbPressure]);
 
-        function tick(){
-          const now = performance.now();
-          const elapsed = (now - t0)/1000;
-          const cur = seq[i];
-          if (!cur) return;
-          const p = clamp(elapsed / cur.sec, 0, 1);
-          setPhase(cur.key);
-          setPhaseProgress(p);
-          if (elapsed >= cur.sec){
-            // fase klaar → beep
-            beep(cur.tone, 0.08);
-            if (navigator.vibrate) navigator.vibrate(10);
-            i++; t0=now;
-            if (i>=seq.length){
-              // cyclus klaar → nieuwe cyclus
-              i=0; t0=now;
-              beep(1200,0.07);
-            }
-          }
-        }
-        stepTimerRef.current = setInterval(tick, 30);
-        return ()=> clearInterval(stepTimerRef.current);
-      }, [drillOn, settleSec, expandSec, holdSec]);
-
-      // UI components
+      // Small atoms
       function NumberInput({label,value,onChange,step=0.1,min=0,max=1e9,suffix="",hint}){
         return (
           <div className="mb-3">
@@ -475,7 +374,7 @@
           <div className="mb-3">
             <div className="flex items-center justify-between text-sm mb-1">
               <span className="text-gray-700">{label}</span>
-              <span className="font-medium">{value}{suffix}</span>
+              <span className="font-medium">{(typeof value==='number' && value.toFixed ? value.toFixed(2): value)}{suffix}</span>
             </div>
             <input type="range" min={min} max={max} step={step}
               value={value} onChange={(e)=>onChange(Number(e.target.value))}
@@ -483,109 +382,80 @@
           </div>
         );
       }
-      function Toggle({label,checked,onChange}){
-        return (
-          <label className="flex items-center gap-2 text-sm select-none cursor-pointer">
-            <input type="checkbox" checked={checked} onChange={(e)=>onChange(e.target.checked)} />
-            <span>{label}</span>
-          </label>
-        );
+
+      // ===== One-tap presets =====
+      function applyPreset(name){
+        if (name==='Low-wrist neutral'){
+          setKnuckleDeg(40); setWristLevel(0.15); setThumbPressure(0.50); setTorqueSlider(0);
+          setIndexPct(30); setMiddlePct(45); setRingPct(25);
+        } else if (name==='High-wrist thumby'){
+          setKnuckleDeg(35); setWristLevel(0.7); setThumbPressure(0.8); setTorqueSlider(+0.2);
+          setIndexPct(25); setMiddlePct(45); setRingPct(30);
+        } else if (name==='Tournament safe'){
+          setKnuckleDeg(42); setWristLevel(0.2); setThumbPressure(0.55); setTorqueSlider(0);
+          setIndexPct(28); setMiddlePct(48); setRingPct(24);
+        } else if (name==='Barebow classic'){
+          setKnuckleDeg(38); setWristLevel(0.25); setThumbPressure(0.6); setTorqueSlider(0);
+          setIndexPct(25); setMiddlePct(50); setRingPct(25);
+        }
       }
+
+      // endpoint height (cm) for current angle
+      const endY_cm = ((traj.ys[traj.ys.length-1] - 0.15)*100).toFixed(1); // relative to arrow axis
 
       return (
         <div className="app p-4 md:p-6 max-w-6xl mx-auto space-y-4 md:space-y-6 smooth-scroll">
-          <header className="sticky top-0 z-20 -mx-4 md:-mx-6 px-4 md:px-6 py-3 bg-slate-900/80 backdrop-blur text-white rounded-b-2xl"
-                  style={{paddingTop: 'env(safe-area-inset-top)'}}>
+          <header className="sticky top-0 z-20 -mx-4 md:-mx-6 px-4 md:px-6 py-3 bg-slate-900/80 backdrop-blur text-white rounded-b-2xl">
             <div className="flex items-center justify-between">
               <h1 className="text-lg md:text-2xl font-bold">Barebow Simulator</h1>
-              <button onClick={()=>setCoachOpen(v=>!v)}
-                      className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-sm">
-                {coachOpen ? 'Grip Coach verbergen' : 'Grip Coach tonen'}
-              </button>
+              <div className="flex items-center gap-2">
+                <span className="hidden md:inline tag">PWA</span>
+              </div>
             </div>
           </header>
 
-          {/* Grip Coach Overlay */}
-          {coachOpen && (
-            <div className="coach-panel sticky top-16 z-10 -mx-4 md:mx-0 p-3 md:p-4 rounded-2xl border bg-white">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div>
-                  <h3 className="font-semibold mb-2">Checklist (boog-hand)</h3>
-                  <div className="grid grid-cols-2 gap-2 text-sm">
-                    <Toggle label="Duim zacht → naar doel" checked={cueThumbSoft} onChange={setCueThumbSoft}/>
-                    <Toggle label="Pink los" checked={cuePinkyLoose} onChange={setCuePinkyLoose}/>
-                    <Toggle label="Knokkels 35–45° diagonaal" checked={cueKnucklesDiag} onChange={setCueKnucklesDiag}/>
-                    <Toggle label="Pols laag/neutraal" checked={cueWristLow} onChange={setCueWristLow}/>
-                    <Toggle label="Schouder omlaag/voor" checked={cueShoulderDown} onChange={setCueShoulderDown}/>
-                  </div>
-                  <p className="text-xs text-gray-500 mt-2">Tip: vink in je routine kort af vóór “expand”.</p>
-                </div>
-
-                <div>
-                  <h3 className="font-semibold mb-2">Torque-meter</h3>
-                  <input type="range" min="-1" max="1" step="0.02" value={torqueBias}
-                         onChange={(e)=>setTorqueBias(Number(e.target.value))}
-                         className="w-full"/>
-                  <div className="flex justify-between text-xs text-gray-600">
-                    <span>Links (−)</span><span>Neutraal</span><span>Rechts (+)</span>
-                  </div>
-                  <p className="text-sm mt-2">
-                    Sim-bias: <span className="font-semibold">{torqueBias.toFixed(2)}</span>  •  Visuele peesrotatie: <span className="font-semibold">{(torqueBias*3).toFixed(1)}°</span>
-                  </p>
-                  <p className="text-xs text-gray-500">Beïnvloedt top-down baan & groepssimulatie.</p>
-                </div>
-
-                <div>
-                  <h3 className="font-semibold mb-2">Drill-timer</h3>
-                  <div className="grid grid-cols-3 gap-2">
-                    <NumberInput label="Settle" value={settleSec} onChange={setSettleSec} step={0.1} suffix="s"/>
-                    <NumberInput label="Expand" value={expandSec} onChange={setExpandSec} step={0.1} suffix="s"/>
-                    <NumberInput label="Hold" value={holdSec} onChange={setHoldSec} step={0.1} suffix="s"/>
-                  </div>
-                  <div className="mt-2 flex items-center gap-2">
-                    <button onClick={()=>setDrillOn(v=>!v)}
-                            className={`px-3 py-1.5 rounded-xl text-white ${drillOn?'bg-rose-600':'bg-emerald-600'}`}>
-                      {drillOn ? 'Stop' : 'Start'}
-                    </button>
-                    <span className="text-sm text-gray-700">
-                      Fase: <span className="font-semibold">{phase==='idle'?'—':phase}</span>
-                    </span>
-                  </div>
-                  <div className="w-full h-2 rounded-full bg-gray-200 mt-2 overflow-hidden">
-                    <div className="h-2 bg-sky-500" style={{width: `${phaseProgress*100}%`}}></div>
-                  </div>
-                  <p className="text-xs text-gray-500 mt-1">Beep + trilling bij fase-wissel (indien ondersteund).</p>
-                </div>
-              </div>
-            </div>
-          )}
-
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6">
-            {/* Linker kolom: invoer */}
-            <div className="p-4 rounded-2xl border bg-white space-y-3 lg:sticky lg:top-28 h-fit">
-              <h2 className="font-semibold text-lg">Boog & Pijl</h2>
-              <NumberInput label="Trekgewicht (lbs)" value={drawWeightLbs} onChange={setDrawWeightLbs} step={0.5} suffix="lbs"/>
-              <NumberInput label="Treklengte (inch)" value={drawLengthIn} onChange={setDrawLengthIn} step={0.25} suffix="in"/>
+            {/* Left */}
+            <div className="p-4 rounded-2xl border bg-white space-y-3 lg:sticky lg:top-24 h-fit">
+              <h2 className="font-semibold text-lg">Presets (één tik)</h2>
+              <div className="flex flex-wrap gap-2">
+                <button className="btn btn-ghost" onClick={()=>applyPreset('Low-wrist neutral')}>Low-wrist neutral</button>
+                <button className="btn btn-ghost" onClick={()=>applyPreset('High-wrist thumby')}>High-wrist thumby</button>
+                <button className="btn btn-ghost" onClick={()=>applyPreset('Tournament safe')}>Tournament safe</button>
+                <button className="btn btn-ghost" onClick={()=>applyPreset('Barebow classic')}>Barebow classic</button>
+              </div>
+
+              <h2 className="font-semibold text-lg mt-2">Boog & Pijl</h2>
+              <NumberInput label="Trekgewicht" value={drawWeightLbs} onChange={setDrawWeightLbs} step={0.5} suffix="lbs"/>
+              <NumberInput label="Treklengte" value={drawLengthIn} onChange={setDrawLengthIn} step={0.25} suffix="in"/>
               <NumberInput label="Pijlmassa" value={arrowMassG} onChange={setArrowMassG} step={0.5} suffix="g"/>
               <NumberInput label="Spine" value={spine} onChange={setSpine} step={25} />
               <NumberInput label="Efficiëntie" value={efficiency} onChange={v=>setEfficiency(clamp(v,0.4,0.9))} step={0.01} suffix="0–1"/>
-              <div className="text-xs text-gray-500">Label: 28 lbs @ 28" — Boog: 70"</div>
 
               <h2 className="font-semibold text-lg mt-2">Stringwalk & Nok</h2>
               <NumberInput label="Stringwalk offset" value={stringwalkCm} onChange={setStringwalkCm} step={0.1} suffix="cm"/>
               <NumberInput label="Nokpunt" value={nockPointMm} onChange={setNockPointMm} step={0.5} suffix="mm"/>
 
               <h2 className="font-semibold text-lg mt-2">Vingerverdeling (3-onder)</h2>
-              <Slider label="Wijsvinger" value={indexPct} onChange={setIndexPct} min={0} max={70}/>
-              <Slider label="Middelvinger" value={middlePct} onChange={setMiddlePct} min={0} max={80}/>
-              <Slider label="Ringvinger" value={ringPct} onChange={setRingPct} min={0} max={70}/>
-              <div className="text-xs text-gray-500">Som: {indexPct+middlePct+ringPct} (we normaliseren)</div>
+              <Slider label="Wijsvinger (%)" value={indexPct} onChange={setIndexPct} min={0} max={70}/>
+              <Slider label="Middelvinger (%)" value={middlePct} onChange={setMiddlePct} min={0} max={80}/>
+              <Slider label="Ringvinger (%)" value={ringPct} onChange={setRingPct} min={0} max={70}/>
 
-              <h2 className="font-semibold text-lg mt-2">Traject</h2>
-              <NumberInput label="Afstand" value={distance} onChange={setDistance} step={1} suffix="m"/>
-              <NumberInput label="Start-hoek" value={angleDeg} onChange={setAngleDeg} step={0.5} suffix="°"/>
+              <h2 className="font-semibold text-lg mt-2">Traject & Hoek</h2>
+              <div className="grid grid-cols-3 gap-2">
+                <NumberInput label="Afstand" value={distance} onChange={setDistance} step={1} suffix="m"/>
+                <NumberInput label="Start-hoek" value={angleDeg} onChange={setAngleDeg} step={0.25} suffix="°" hint={`impact: ${endY_cm} cm`}/>
+                <button className="btn" onClick={()=>setAngleDeg(angleZero)} title="Zet de start-hoek op de berekende nul voor deze afstand">
+                  Zero @ {distance} m
+                </button>
+              </div>
+              <div className="text-xs text-gray-500 -mt-2">
+                Tip: Gebruik <em>Zero @ afstand</em> als de pijl eindigt te hoog/laag. De impact-indicator laat het huidige eindpunt zien (cm).
+              </div>
+
               <Slider label="Laterale demping" value={lateralDamping} onChange={setLateralDamping} min={0.02} max={0.2} step={0.005}/>
               <Slider label="Oscillatie-wavelength" value={lateralWavelength} onChange={setLateralWavelength} min={1.2} max={6} step={0.1}/>
+
               <div className="flex items-center justify-between mt-2">
                 <label className="flex items-center gap-2 text-sm">
                   <input type="checkbox" checked={includeDrag} onChange={(e)=>setIncludeDrag(e.target.checked)} />
@@ -597,47 +467,51 @@
               <div className="mt-3 p-3 rounded-xl bg-gray-50 text-sm">
                 <div><span className="font-semibold">v₀:</span> {v0.toFixed(1)} m/s</div>
                 <div><span className="font-semibold">Pijlenergie:</span> {Ep.toFixed(1)} J</div>
+                <div><span className="font-semibold">Zero-hoek @ {distance} m:</span> {angleZero.toFixed(2)}°</div>
+                <div><span className="font-semibold">Advies crawl:</span> {suggestedCrawl.toFixed(2)} cm</div>
               </div>
 
-              <h2 className="font-semibold text-lg mt-2">Aim / GAP & Auto-stringwalk</h2>
-              <NumberInput label="Mapping: ° per cm crawl" value={crawlToDeg} onChange={setCrawlToDeg} step={0.1} suffix="°/cm"/>
-
-              <h2 className="font-semibold text-lg mt-2">Sight-picture (zijaanzicht)</h2>
-              <NumberInput label="Oog-offset t.o.v. pijlas" value={eyeOffsetCm} onChange={setEyeOffsetCm} step={0.5} suffix="cm" hint="positief = oog boven pijlas"/>
-              <div className="text-xs text-gray-500">Rood = optisch, Blauw = ballistisch.</div>
+              <h2 className="font-semibold text-lg mt-2">Grip Trainer</h2>
+              <div className="grid grid-cols-3 gap-2">
+                <Slider label="Knokkelhoek" value={knuckleDeg} onChange={setKnuckleDeg} min={30} max={55} step={1} suffix="°"/>
+                <Slider label="Pols niveau" value={wristLevel} onChange={setWristLevel} min={0} max={1} step={0.02}/>
+                <Slider label="Duimdruk (thenar)" value={thumbPressure} onChange={setThumbPressure} min={0} max={1} step={0.02}/>
+              </div>
+              <Slider label="Torque slider (±)" value={torqueSlider} onChange={setTorqueSlider} min={-1} max={1} step={0.02}/>
             </div>
 
-            {/* Rechts: grafieken */}
+            {/* Right */}
             <div id="graphics" className="space-y-4 md:space-y-6">
               <div className="p-4 rounded-2xl border bg-white">
-                <h3 className="font-semibold mb-2">Krachten in boog & pees</h3>
+                <div className="flex items-center justify-between mb-2">
+                  <h3 className="font-semibold">Krachten in boog & pees</h3>
+                  <span className="tag">visual</span>
+                </div>
                 <canvas ref={forcesRef} className="w-full rounded-xl border"></canvas>
               </div>
 
               <div className="p-4 rounded-2xl border bg-white">
-                <h3 className="font-semibold mb-2">Pijlvlucht</h3>
+                <div className="flex items-center justify-between mb-2">
+                  <h3 className="font-semibold">Pijlvlucht</h3>
+                  <span className="tag">x: m • y: m</span>
+                </div>
                 <canvas ref={trajRef} className="w-full rounded-xl border"></canvas>
               </div>
 
               <div className="p-4 rounded-2xl border bg-white">
-                <h3 className="font-semibold mb-2">Top-down baan (links↔rechts)</h3>
+                <div className="flex items-center justify-between mb-2">
+                  <h3 className="font-semibold">Top-down baan</h3>
+                  <span className="tag">x: m • y: cm</span>
+                </div>
                 <canvas ref={topdownRef} className="w-full rounded-xl border"></canvas>
               </div>
 
               <div className="p-4 rounded-2xl border bg-white">
-                <h3 className="font-semibold mb-2">Sight-picture (optisch vs ballistisch)</h3>
-                <canvas ref={sightRef} className="w-full rounded-xl border"></canvas>
-              </div>
-
-              <div className="p-4 rounded-2xl border bg-white">
                 <div className="flex items-center justify-between mb-2">
-                  <h3 className="font-semibold">Doelroos & Groep</h3>
-                  <div className="text-sm text-gray-500">WA 40 cm scoring, CEP</div>
+                  <h3 className="font-semibold">Doelroos</h3>
+                  <div className="text-sm text-gray-500">WA {targetFaceCm} cm</div>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <canvas ref={targetRef} className="w-full rounded-xl border"></canvas>
-                  <canvas ref={groupRef} className="w-full rounded-xl border"></canvas>
-                </div>
+                <canvas ref={targetRef} className="w-full rounded-xl border"></canvas>
               </div>
             </div>
           </div>
